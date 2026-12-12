@@ -35,6 +35,7 @@ const CHAT_B = 'f0f00092-1111-4111-8111-111111111111';
 const CHAT_C = 'f0f00093-1111-4111-8111-111111111111';
 const CHAT_D = 'f0f00094-1111-4111-8111-111111111111';
 const CHAT_E = 'f0f00095-1111-4111-8111-111111111111';
+const CHAT_F = 'f0f00096-1111-4111-8111-111111111111';
 
 let dir: string;
 let base: string;
@@ -189,6 +190,29 @@ describe('per-compaction /compact focus', () => {
     });
     expect(conflictPrompt.status).toBe(409);
     expect(conflictPrompt.body.error).toBe('compaction_focus_conflict');
+  });
+
+  it('rejects a conflicting focus when two concurrent opens race on the same session', async () => {
+    const rec = await request('POST', '/events', {
+      body: {
+        conversationId: CHAT_F,
+        events: [{ kind: 'user_message', time: Date.now(), text: 'concurrent focus open', messageId: 'm-conc' }]
+      }
+    });
+    const sessionId = rec.body.sessionId as string;
+
+    const [first, second] = await Promise.all([
+      request('POST', '/compact', { body: { conversationId: CHAT_F, focus: 'Keep auth migration details' } }),
+      request('POST', '/compact', { body: { conversationId: CHAT_F, focus: 'Keep billing retry errors' } })
+    ]);
+    const statuses = [first.status, second.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([202, 409]);
+    const winner = first.status === 202 ? first : second;
+    const loser = first.status === 409 ? first : second;
+    expect(loser.body.error).toBe('compaction_focus_conflict');
+    const kept = continuationForSession(sessionId)?.focus;
+    expect(kept).toBeTruthy();
+    expect(winner.body.prompt).toContain(kept!);
   });
 
   it('omits focus when none was supplied', () => {

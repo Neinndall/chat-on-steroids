@@ -3278,6 +3278,10 @@ async function fileCompactionTicket(sessionId: string, id: string, automatic = f
     throw new Error('compaction_focus_conflict');
   }
   const opened = existing ?? await openContinuationNow(sessionId, id, automatic, null, normalizedFocus);
+  if (normalizedFocus && opened.focus !== normalizedFocus) {
+    logInfo(`bridge: refused conflicting compaction focus for ${sessionId} after joining in-flight continuation ${opened.token.slice(0, 8)}`);
+    throw new Error('compaction_focus_conflict');
+  }
   rememberToken(sessionId, opened.token);
   notifyBrowserActivity(id);
   changed();
@@ -5461,6 +5465,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     } catch (err) {
       logWarn(`bridge: could not durably open Compact & Resume for ${sessionId} — ${err instanceof Error ? err.message : String(err)}`);
       return json(res, 503, { error: 'continuation_not_durable', retryable: true, sessionId }, origin);
+    }
+    if (requestedFocus && opened.focus !== requestedFocus) {
+      logInfo(`bridge: refused conflicting /compact focus for ${sessionId} after joining in-flight continuation ${opened.token.slice(0, 8)}`);
+      return json(res, 409, { error: 'compaction_focus_conflict', sessionId }, origin);
     }
     // Remembered from the press, not from the queued chat: a transaction that fails before
     // anything is queued still has to be reportable, or the page polls a button that says
